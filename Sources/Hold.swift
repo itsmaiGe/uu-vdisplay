@@ -1,31 +1,39 @@
+import CoreGraphics
 import Foundation
 
-// 虚拟屏放在独立子进程中创建：同一进程内第二次创建时读不到新屏上线，镜像无法完成。
-// 子进程退出即移除虚拟屏；父进程（菜单栏程序）意外退出时子进程自行恢复并退出。
-// 父进程 PID 由参数传入：若子进程启动前父进程已退出，getppid() 会是接管进程，不能用作比较基准。
-
-private var signalSources: [DispatchSourceSignal] = []
+// 虚拟屏放在独立子进程持有：稳定后停止定时器（零轮询），靠 kqueue 监听父进程退出、显示器回调触发补齐。
+private var holdSources: [AnyObject] = []
 private var settleTimer: DispatchSourceTimer?
+private var activeScreen: VirtualScreen?
+
+private func armSettle() {
+    guard settleTimer == nil, let screen = activeScreen else { return }
+    let t = DispatchSource.makeTimerSource(queue: .main)
+    t.schedule(deadline: .now() + 0.5, repeating: 0.5, leeway: .milliseconds(100))
+    t.setEventHandler { if screen.settle() { settleTimer?.cancel(); settleTimer = nil } }
+    t.resume(); settleTimer = t
+}
+
+private let displayChanged: CGDisplayReconfigurationCallBack = { _, flags, _ in
+    guard !flags.contains(.beginConfigurationFlag) else { return }
+    DispatchQueue.main.async { if activeScreen?.settle() == false { armSettle() } }
+}
 
 func runHold(_ resolution: Resolution, parent: pid_t) -> Never {
-    guard getppid() == parent else { exit(0) }
     let screen = VirtualScreen(resolution: resolution)
+    activeScreen = screen
+    let shutdown = { settleTimer?.cancel(); settleTimer = nil; screen.down(); exit(0) }
+    let proc = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .main)
+    proc.setEventHandler(handler: shutdown); proc.resume(); holdSources.append(proc)
+    guard getppid() == parent else { exit(0) }
     for sig in [SIGTERM, SIGINT, SIGHUP] {
         signal(sig, SIG_IGN)
-        let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-        src.setEventHandler { screen.down(); exit(0) }
-        src.resume()
-        signalSources.append(src)
+        let s = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+        s.setEventHandler(handler: shutdown); s.resume(); holdSources.append(s)
     }
     guard screen.up() else { exit(1) }
-    let timer = DispatchSource.makeTimerSource(queue: .main)
-    timer.schedule(deadline: .now() + 0.5, repeating: 0.5)
-    timer.setEventHandler {
-        if getppid() != parent { screen.down(); exit(0) }
-        screen.settle()
-    }
-    timer.resume()
-    settleTimer = timer
+    CGDisplayRegisterReconfigurationCallback(displayChanged, nil)
+    if !screen.settle() { armSettle() }
     RunLoop.main.run()
     exit(0)
 }

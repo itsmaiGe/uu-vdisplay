@@ -3,8 +3,6 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class CGVirtualDisplay;
-
 @interface CGVirtualDisplayMode : NSObject
 - (instancetype)initWithWidth:(NSUInteger)width height:(NSUInteger)height refreshRate:(double)refreshRate;
 @end
@@ -17,13 +15,9 @@ NS_ASSUME_NONNULL_BEGIN
 @interface CGVirtualDisplayDescriptor : NSObject
 @property (nonatomic, retain, nullable) dispatch_queue_t queue;
 @property (nonatomic, retain) NSString *name;
-@property (nonatomic) unsigned int maxPixelsWide;
-@property (nonatomic) unsigned int maxPixelsHigh;
+@property (nonatomic) unsigned int maxPixelsWide, maxPixelsHigh, productID, vendorID, serialNum;
 @property (nonatomic) CGSize sizeInMillimeters;
-@property (nonatomic) unsigned int productID;
-@property (nonatomic) unsigned int vendorID;
-@property (nonatomic) unsigned int serialNum;
-@property (nonatomic, copy, nullable) void (^terminationHandler)(id _Nullable, CGVirtualDisplay * _Nullable);
+@property (nonatomic, copy, nullable) void (^terminationHandler)(id _Nullable, id _Nullable);
 @end
 
 @interface CGVirtualDisplay : NSObject
