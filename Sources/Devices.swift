@@ -1,4 +1,4 @@
-/// 预设设备，分辨率为横屏像素（宽 > 高）。
+/// 预设设备，分辨率为横屏像素（宽 > 高），取远控全屏时可用的区域。
 struct DevicePreset {
     let id: String
     let name: String
@@ -28,11 +28,12 @@ enum Devices {
         DeviceGroup(title: "手机", devices: [
             d("iphone-duo", "iPhone Duo（展开）", 2670, 1878),
         ]),
+        // 刘海机型全屏时只用刘海以下区域，按该区域取分辨率
         DeviceGroup(title: "电脑", devices: [
-            d("macbook-air-13", "MacBook Air 13 英寸（M2 及以后）", 2560, 1664),
-            d("macbook-air-15", "MacBook Air 15 英寸", 2880, 1864),
-            d("macbook-pro-14", "MacBook Pro 14 英寸", 3024, 1964),
-            d("macbook-pro-16", "MacBook Pro 16 英寸", 3456, 2234),
+            d("macbook-air-13", "MacBook Air 13 英寸", 2560, 1600),
+            d("macbook-air-15", "MacBook Air 15 英寸", 2880, 1800),
+            d("macbook-pro-14", "MacBook Pro 14 英寸", 3024, 1890),
+            d("macbook-pro-16", "MacBook Pro 16 英寸", 3456, 2160),
         ]),
     ]
 

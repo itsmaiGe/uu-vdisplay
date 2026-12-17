@@ -7,7 +7,7 @@ macOS 菜单栏小工具：一键创建 HiDPI 虚拟屏，并让实体屏镜像�
 ## 功能
 
 - 菜单栏开关，或全局快捷键 ⌃⌥⌘V
-- 按设备选择分辨率（OPPO Pad Mini、iPad mini / Air / Pro、iPhone Duo 展开、MacBook Air / Pro 等），或自定义；均为 HiDPI（界面按像素一半显示）
+- 按设备选择分辨率（OPPO Pad Mini、iPad mini / Air / Pro、iPhone Duo 展开、MacBook Air / Pro 等，刘海机型按全屏可用区域），或自定义；均为 HiDPI（界面按像素一半显示）
 - 可选：检测到 UU 远程会话时自动开启，断开约 3 秒后自动关闭
 - 登录时启动
 

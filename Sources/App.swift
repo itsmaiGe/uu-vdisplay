@@ -20,8 +20,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: 设置
 
+    private var storedResolution: Resolution? {
+        defaults.string(forKey: "resolution").flatMap(Resolution.parse)
+    }
+
+    /// 选了预设设备时用设备分辨率（随版本更新）；自定义时用保存的分辨率。
     var resolution: Resolution {
-        get { defaults.string(forKey: "resolution").flatMap(Resolution.parse) ?? Devices.standard.resolution }
+        get { device?.resolution ?? storedResolution ?? Devices.standard.resolution }
         set { defaults.set(newValue.argument, forKey: "resolution") }
     }
 
@@ -29,8 +34,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var device: DevicePreset? {
         let id = defaults.string(forKey: "device")
         if id == Devices.customID { return nil }
-        if let d = Devices.find(id), d.resolution == resolution { return d }
-        return id == nil ? Devices.all.first { $0.resolution == resolution } : nil
+        if let d = Devices.find(id) { return d }
+        guard let r = storedResolution else { return Devices.standard }
+        return Devices.all.first { $0.resolution == r }
     }
 
     var displayName: String { device?.name ?? "自定义" }
