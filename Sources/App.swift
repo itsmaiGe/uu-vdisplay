@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import ServiceManagement
+import SwiftUI
 
 weak var sharedController: Controller?
 
@@ -17,32 +18,22 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var suppressed = false
     private var hotKeyRef: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
+    private let store = DeviceStore()
+    private var managerWindow: NSWindow?
+    /// 正在运行的虚拟屏分辨率
+    private var runningResolution: Resolution?
 
     // MARK: 设置
 
-    private var storedResolution: Resolution? {
-        defaults.string(forKey: "resolution").flatMap(Resolution.parse)
-    }
-
-    /// 选了预设设备时用设备分辨率（随版本更新）；自定义时用保存的分辨率。
-    var resolution: Resolution {
-        get { device?.resolution ?? storedResolution ?? Devices.standard.resolution }
-        set { defaults.set(newValue.argument, forKey: "resolution") }
-    }
-
-    /// 当前选中的预设设备；自定义分辨率时为 nil。未存过设备时按分辨率匹配。
-    var device: DevicePreset? {
-        let id = defaults.string(forKey: "device")
-        if id == Devices.customID { return nil }
-        if let d = Devices.find(id) { return d }
-        guard let r = storedResolution else { return Devices.standard }
-        return Devices.all.first { $0.resolution == r }
-    }
-
-    var displayName: String { device?.name ?? "自定义" }
+    var device: MyDevice? { store.selected }
+    var resolution: Resolution? { device?.resolution }
+    var displayName: String { device?.displayName ?? "未选择设备" }
 
     /// 界面逻辑尺寸（“看起来像”），HiDPI 下为像素的一半
-    var pointsLabel: String { "界面 \(resolution.width / 2)×\(resolution.height / 2)" }
+    var pointsLabel: String {
+        guard let r = runningResolution ?? resolution else { return "" }
+        return "界面 \(r.width / 2)×\(r.height / 2)"
+    }
 
     var autoUU: Bool {
         get { defaults.bool(forKey: "autoUU") }
@@ -58,10 +49,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
+        store.onChange = { [weak self] in self?.deviceChanged() }
         registerHotKey()
         updateAutoTimer()
         updateIcon()
-        Log.write("程序启动 \(displayName) \(resolution.label) 自动=\(autoUU)")
+        Log.write("程序启动 \(displayName) \(resolution?.label ?? "") 自动=\(autoUU)")
+        if store.devices.isEmpty { openManager() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -72,9 +65,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func start() {
         guard !isOn, let exe = Bundle.main.executableURL else { return }
+        guard let r = resolution else {
+            Log.write("未添加设备，无法开启")
+            return
+        }
         let p = Process()
         p.executableURL = exe
-        p.arguments = ["--hold", resolution.argument]
+        p.arguments = ["--hold", r.argument]
         p.terminationHandler = { [weak self] proc in
             DispatchQueue.main.async { self?.holderExited(proc) }
         }
@@ -82,6 +79,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try p.run()
             holder = p
             holderStarted = Date()
+            runningResolution = r
         } catch {
             Log.write("启动失败: \(error)")
         }
@@ -91,6 +89,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func stop() {
         guard let h = holder else { return }
         holder = nil
+        runningResolution = nil
         if h.isRunning {
             h.terminate()
             h.waitUntilExit()
@@ -101,6 +100,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func holderExited(_ proc: Process) {
         guard holder === proc else { return }
         holder = nil
+        runningResolution = nil
         updateIcon()
         if proc.terminationStatus != 0, Date().timeIntervalSince(holderStarted) < 5 {
             showAlert("虚拟屏创建失败", "详见日志 ~/Library/Logs/uu-vdisplay.log")
@@ -112,6 +112,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if autoUU, detector.sessionActive() { suppressed = true }
             stop()
         } else {
+            guard resolution != nil else { openManager(); return }
             suppressed = false
             start()
             if autoUU, detector.sessionActive() { sawSession = true }
@@ -135,7 +136,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func autoTick() {
         if detector.sessionActive() {
             idleTicks = 0
-            if !isOn, !suppressed {
+            if !isOn, !suppressed, resolution != nil {
                 Log.write("检测到 UU 远程连接")
                 start()
             }
@@ -169,30 +170,20 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(toggle)
         menu.addItem(.separator())
 
-        let deviceItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        deviceItem.attributedTitle = Self.title("设备", displayName)
-        let sub = NSMenu()
-        let current = device
-        for (i, group) in Devices.groups.enumerated() {
-            if i > 0 { sub.addItem(.separator()) }
-            sub.addItem(Self.header(group.title))
-            for d in group.devices {
-                let item = NSMenuItem(title: d.name, action: #selector(pickDevice(_:)), keyEquivalent: "")
-                item.attributedTitle = Self.title(d.name, d.screen.label)
-                item.target = self
-                item.representedObject = d.id
-                if d.id == current?.id { item.state = .on }
-                sub.addItem(item)
-            }
+        let current = device?.id
+        for d in store.devices {
+            let item = NSMenuItem(title: d.displayName, action: #selector(pickDevice(_:)), keyEquivalent: "")
+            item.attributedTitle = Self.title(d.displayName, d.screenLabel)
+            item.target = self
+            item.representedObject = d.id
+            if d.id == current { item.state = .on }
+            menu.addItem(item)
         }
-        sub.addItem(.separator())
-        let custom = NSMenuItem(title: "自定义…", action: #selector(pickCustom), keyEquivalent: "")
-        custom.attributedTitle = Self.title("自定义…", current == nil ? resolution.label : "")
-        custom.target = self
-        if current == nil { custom.state = .on }
-        sub.addItem(custom)
-        deviceItem.submenu = sub
-        menu.addItem(deviceItem)
+        let manage = NSMenuItem(title: store.devices.isEmpty ? "添加设备…" : "添加或管理设备…",
+                                action: #selector(openManager), keyEquivalent: "")
+        manage.target = self
+        menu.addItem(manage)
+        menu.addItem(.separator())
 
         let auto = NSMenuItem(title: "检测到 UU 远程时自动开关", action: #selector(toggleAuto), keyEquivalent: "")
         auto.target = self
@@ -230,49 +221,36 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return s
     }
 
-    private static func header(_ text: String) -> NSMenuItem {
-        if #available(macOS 14.0, *) { return .sectionHeader(title: text) }
-        let item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
-        item.attributedTitle = NSAttributedString(string: text, attributes: [
-            .font: NSFont.boldSystemFont(ofSize: NSFont.smallSystemFontSize),
-            .foregroundColor: NSColor.secondaryLabelColor,
-        ])
-        item.isEnabled = false
-        return item
-    }
-
     @objc private func pickDevice(_ sender: NSMenuItem) {
-        guard let d = Devices.find(sender.representedObject as? String) else { return }
-        apply(resolution: d.resolution, deviceID: d.id)
+        guard let id = sender.representedObject as? String else { return }
+        store.select(id)
     }
 
-    @objc private func pickCustom() {
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = "自定义分辨率"
-        alert.informativeText = "输入像素分辨率，例如 2520x1680。宽高须为偶数，HiDPI 下界面按一半尺寸显示。"
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
-        field.stringValue = resolution.argument
-        alert.accessoryView = field
-        alert.addButton(withTitle: "确定")
-        alert.addButton(withTitle: "取消")
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        guard let r = Resolution.parse(field.stringValue) else {
-            showAlert("分辨率无效", "格式为 宽x高，宽 640–7680、高 480–7680，且均为偶数。")
-            return
+    @objc func openManager() {
+        if managerWindow == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: DeviceManagerView(store: store, form: DeviceFormState())))
+            w.title = "添加或管理设备"
+            w.styleMask = [.titled, .closable]
+            w.isReleasedWhenClosed = false
+            w.center()
+            managerWindow = w
         }
-        apply(resolution: r, deviceID: Devices.customID)
+        NSApp.activate(ignoringOtherApps: true)
+        managerWindow?.makeKeyAndOrderFront(nil)
     }
 
-    private func apply(resolution r: Resolution, deviceID: String) {
-        guard r != resolution || deviceID != (device?.id ?? Devices.customID) else { return }
-        resolution = r
-        defaults.set(deviceID, forKey: "device")
-        Log.write("切换设备 \(displayName) \(r.label)")
+    /// 选中设备变化：开启中则按新分辨率重建；设备全删则关闭
+    private func deviceChanged() {
         if isOn {
-            stop()
-            start()
+            if let r = resolution {
+                if r != runningResolution {
+                    Log.write("切换设备 \(displayName) \(r.label)")
+                    stop()
+                    start()
+                }
+            } else {
+                stop()
+            }
         }
         updateIcon()
     }
