@@ -1,0 +1,64 @@
+# uu-vdisplay
+
+macOS 菜单栏小工具：一键创建 HiDPI 虚拟屏，并让实体屏镜像它，使远程控制画面匹配主控设备（平板、手机、另一台电脑）的分辨率。关闭后虚拟屏移除，实体屏恢复原样。
+
+适合实体屏是竖屏或分辨率与主控设备差别大、远控画面又小又不铺满的情况。
+
+## 功能
+
+- 菜单栏开关，或全局快捷键 ⌃⌥⌘V
+- 预设分辨率与自定义分辨率，HiDPI（界面按像素一半显示）
+- 可选：检测到 UU 远程会话时自动开启，断开约 3 秒后自动关闭
+- 登录时启动
+
+## 要求
+
+- macOS 13 及以上；仅在 macOS 27（Apple 芯片）上测试过
+- 使用 CoreGraphics 私有类 `CGVirtualDisplay`，系统升级后可能失效
+
+## 下载安装
+
+1. 在 [Releases](https://github.com/itsmaiGe/uu-vdisplay/releases) 下载最新的 `UU-vdisplay-<版本>.dmg`。
+2. 打开 DMG，把「UU 虚拟屏」拖到“应用程序”。
+3. 程序未经 Apple 公证，首次打开会被拦截。去“系统设置 → 隐私与安全性”，在页面下方点“仍要打开”；或在终端执行：
+
+   ```sh
+   xattr -dr com.apple.quarantine "/Applications/UU 虚拟屏.app"
+   ```
+
+4. 打开后程序只在菜单栏显示一个显示器图标，没有窗口和程序坞图标。
+
+## 从源码编译
+
+需要 Xcode 命令行工具（`xcode-select --install`）。
+
+```sh
+./build.sh      # 生成 build/UU 虚拟屏.app
+./package.sh    # 生成 dist/UU-vdisplay-<版本>.dmg
+```
+
+版本号在 `VERSION` 文件。图标由 `swift scripts/make-icon.swift` 生成。
+
+## 使用
+
+1. 远程连上后，点菜单栏显示器图标 → 开启虚拟屏，或按 ⌃⌥⌘V。
+2. 断开前点“关闭虚拟屏”。忘了关的话，回到本机再关即可。
+3. 用 UU 远程的话，勾选“检测到 UU 远程时自动开关”，连接和断开都不用手动操作。
+
+命令行查看状态：
+
+```sh
+"/Applications/UU 虚拟屏.app/Contents/MacOS/uu-vdisplay" status
+```
+
+日志：`~/Library/Logs/uu-vdisplay.log`
+
+## 工作方式
+
+- 虚拟屏由程序启动的子进程（`uu-vdisplay --hold 宽x高`）创建和持有，子进程退出即移除虚拟屏。原因：同一进程内第二次创建虚拟屏时读不到新屏上线，镜像无法完成。
+- 主程序意外退出时，子进程会自行移除虚拟屏并退出。
+- UU 远程检测：被控进程 `UURemoteServer` 只在会话期间持有 UDP 套接字或 TCP 监听套接字，程序每秒检查一次。不读日志，不需要额外权限。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。
