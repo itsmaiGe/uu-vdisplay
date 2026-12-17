@@ -60,13 +60,15 @@ final class DeviceStore: ObservableObject {
         save()
     }
 
-    func addCustom(name: String, resolution r: Resolution) {
+    @discardableResult
+    func addCustom(name: String, resolution r: Resolution) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let d = MyDevice(id: "custom-" + UUID().uuidString, name: trimmed.isEmpty ? "自定义 \(r.label)" : trimmed,
                          width: r.width, height: r.height)
         devices.append(d)
         if devices.count == 1 { selectedID = d.id }
         save()
+        return d.id
     }
 
     func remove(_ id: String) {

@@ -1,11 +1,13 @@
 import AppKit
 import Carbon.HIToolbox
+import Combine
 import ServiceManagement
 import SwiftUI
 
 weak var sharedController: Controller?
 
-final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class Controller: NSObject, NSApplicationDelegate, NSPopoverDelegate, ObservableObject {
+    let objectWillChange = ObservableObjectPublisher()
     private let defaults = UserDefaults.standard
     private var statusItem: NSStatusItem!
     private var holder: Process?
@@ -24,7 +26,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hotKeyRef: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
     private let store = DeviceStore()
-    private var managerWindow: NSWindow?
+    private var popover: NSPopover?
+    /// 面板展开时点图标：鼠标按下已让面板关闭，松开时不应再打开
+    private var popoverClosedAt = Date.distantPast
+    private let panelState = PanelState()
     /// 正在运行的虚拟屏分辨率
     private var runningResolution: Resolution?
 
@@ -47,21 +52,34 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     var isOn: Bool { holder?.isRunning == true }
 
+    var hasDevices: Bool { !store.devices.isEmpty }
+
+    var statusText: String {
+        if isOn { return "已开启 · \(pointsLabel)" }
+        return hasDevices ? "未开启" : "请先添加设备"
+    }
+
+    var launchAtLogin: Bool { SMAppService.mainApp.status == .enabled }
+
     // MARK: 生命周期
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 上次持屏进程异常退出时可能留下被停用的显示器
         DisplayGuard.restorePending()
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let menu = NSMenu()
-        menu.delegate = self
-        statusItem.menu = menu
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = statusItem.button {
+            button.target = self
+            button.action = #selector(statusItemClicked)
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
         store.onChange = { [weak self] in self?.deviceChanged() }
         registerHotKey()
         updateAutoTimer()
         updateIcon()
         Log.write("程序启动 \(displayName) \(resolution?.label ?? "") 自动=\(autoUU)")
-        if store.devices.isEmpty { openManager() }
+        if store.devices.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.showPanel(page: .add) }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -131,7 +149,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if autoUU, sawSession || detector.sessionActive() == true { suppressed = true }
             stop()
         } else {
-            guard resolution != nil else { openManager(); return }
+            guard resolution != nil else { showPanel(page: .add); return }
             suppressed = false
             failedThisSession = false
             start()
@@ -181,91 +199,66 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // MARK: 菜单
+    // MARK: 菜单栏图标：左键打开面板，右键显示基础操作
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
+    @objc private func statusItemClicked() {
+        let event = NSApp.currentEvent
+        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
+            showContextMenu()
+        } else if popover?.isShown == true {
+            popover?.performClose(nil)
+        } else if Date().timeIntervalSince(popoverClosedAt) > 0.3 {
+            showPanel(page: .main)
+        }
+    }
 
-        let state = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        state.attributedTitle = isOn
-            ? Self.title("虚拟屏已开启：\(displayName)", pointsLabel)
-            : Self.title("虚拟屏未开启", "")
-        state.isEnabled = false
-        menu.addItem(state)
+    func showPanel(page: PanelState.Page) {
+        guard let button = statusItem?.button else { return }
+        if popover == nil {
+            let host = NSHostingController(rootView: PanelView(controller: self, store: store, state: panelState))
+            host.sizingOptions = [.preferredContentSize]
+            let p = NSPopover()
+            p.behavior = .transient
+            p.animates = true
+            p.contentViewController = host
+            p.delegate = self
+            popover = p
+        }
+        panelState.reset(page: page)
+        NSApp.activate(ignoringOtherApps: true)
+        if popover?.isShown != true {
+            popover?.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        }
+        popover?.contentViewController?.view.window?.makeKey()
+    }
 
-        let toggle = NSMenuItem(title: isOn ? "关闭虚拟屏" : "开启虚拟屏", action: #selector(toggleFromUser), keyEquivalent: "v")
-        toggle.keyEquivalentModifierMask = [.control, .option, .command]
+    func closePanel() {
+        popover?.performClose(nil)
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        popoverClosedAt = Date()
+    }
+
+    private func showContextMenu() {
+        closePanel()
+        let menu = NSMenu()
+        let toggle = NSMenuItem(title: isOn ? "关闭虚拟屏" : "开启虚拟屏", action: #selector(toggleFromUser), keyEquivalent: "")
         toggle.target = self
         menu.addItem(toggle)
         menu.addItem(.separator())
-
-        let current = device?.id
-        for d in store.devices {
-            let item = NSMenuItem(title: d.displayName, action: #selector(pickDevice(_:)), keyEquivalent: "")
-            item.attributedTitle = Self.title(d.displayName, d.screenLabel)
+        for (title, action) in [("打开日志", #selector(openLog)), ("关于 UU 虚拟屏", #selector(showAbout))] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
-            item.representedObject = d.id
-            if d.id == current { item.state = .on }
             menu.addItem(item)
         }
-        let manage = NSMenuItem(title: store.devices.isEmpty ? "添加设备…" : "添加或管理设备…",
-                                action: #selector(openManager), keyEquivalent: "")
-        manage.target = self
-        menu.addItem(manage)
         menu.addItem(.separator())
-
-        let auto = NSMenuItem(title: "检测到 UU 远程时自动开关", action: #selector(toggleAuto), keyEquivalent: "")
-        auto.target = self
-        auto.state = autoUU ? .on : .off
-        menu.addItem(auto)
-
-        let login = NSMenuItem(title: "登录时启动", action: #selector(toggleLogin), keyEquivalent: "")
-        login.target = self
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        menu.addItem(login)
-        menu.addItem(.separator())
-
-        let about = NSMenuItem(title: "关于 UU 虚拟屏", action: #selector(showAbout), keyEquivalent: "")
-        about.target = self
-        menu.addItem(about)
-
-        let log = NSMenuItem(title: "打开日志", action: #selector(openLog), keyEquivalent: "")
-        log.target = self
-        menu.addItem(log)
-
         let quit = NSMenuItem(title: "退出", action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
-    }
-
-    /// 主标题 + 浅色小字说明
-    private static func title(_ main: String, _ detail: String) -> NSAttributedString {
-        let s = NSMutableAttributedString(string: main, attributes: [.font: NSFont.menuFont(ofSize: 0)])
-        if !detail.isEmpty {
-            s.append(NSAttributedString(string: "  " + detail, attributes: [
-                .font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize),
-                .foregroundColor: NSColor.secondaryLabelColor,
-            ]))
-        }
-        return s
-    }
-
-    @objc private func pickDevice(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        store.select(id)
-    }
-
-    @objc func openManager() {
-        if managerWindow == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: DeviceManagerView(store: store, form: DeviceFormState())))
-            w.title = "添加或管理设备"
-            w.styleMask = [.titled, .closable]
-            w.isReleasedWhenClosed = false
-            w.center()
-            managerWindow = w
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        managerWindow?.makeKeyAndOrderFront(nil)
+        statusItem.menu = menu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
     }
 
     /// 选中设备变化：开启中则按新分辨率重建；设备全删则关闭
@@ -284,38 +277,39 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateIcon()
     }
 
-    @objc private func toggleAuto() {
-        autoUU.toggle()
+    func setAutoUU(_ on: Bool) {
+        autoUU = on
         updateAutoTimer()
+        objectWillChange.send()
     }
 
-    @objc private func toggleLogin() {
+    func setLaunchAtLogin(_ on: Bool) {
         do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
-                try SMAppService.mainApp.register()
-            }
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch {
             showAlert("无法更改登录项", error.localizedDescription)
         }
+        objectWillChange.send()
     }
 
-    @objc private func openLog() {
+    @objc func openLog() {
+        closePanel()
         if !FileManager.default.fileExists(atPath: Log.url.path) { Log.write("日志文件已创建") }
         NSWorkspace.shared.open(Log.url)
     }
 
-    @objc private func showAbout() {
+    @objc func showAbout() {
+        closePanel()
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(nil)
     }
 
-    @objc private func quit() {
+    @objc func quit() {
         NSApp.terminate(nil)
     }
 
     private func updateIcon() {
+        objectWillChange.send()
         guard let button = statusItem?.button else { return }
         let name = isOn ? "display.2" : "display"
         if let image = NSImage(systemSymbolName: name, accessibilityDescription: "虚拟屏") {
@@ -326,10 +320,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.image = nil
             button.title = isOn ? "VD●" : "VD"
         }
-        button.toolTip = isOn ? "虚拟屏已开启：\(displayName)，\(pointsLabel)" : "虚拟屏未开启"
+        button.toolTip = isOn ? "虚拟屏已开启：\(displayName)" : "UU 虚拟屏"
     }
 
     private func showAlert(_ title: String, _ text: String) {
+        closePanel()
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = title
