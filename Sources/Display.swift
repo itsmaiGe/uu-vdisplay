@@ -9,8 +9,6 @@ struct Resolution: Equatable {
     var label: String { "\(width)×\(height)" }
     var argument: String { "\(width)x\(height)" }
 
-    static let standard = Resolution(width: 2520, height: 1680)
-
     static func parse(_ text: String) -> Resolution? {
         let parts = text.lowercased()
             .replacingOccurrences(of: "×", with: "x")
