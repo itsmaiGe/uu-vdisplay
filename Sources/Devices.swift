@@ -1,8 +1,14 @@
-/// 预设设备，分辨率为横屏像素（宽 > 高），取远控全屏时可用的区域。
+/// 预设设备。
+/// screen：设备远控全屏时可用的物理像素（菜单中显示）。
+/// points：虚拟屏的逻辑尺寸（界面“看起来像”），默认为 screen 的一半；虚拟屏像素为 points 的 2 倍（HiDPI）。
 struct DevicePreset {
     let id: String
     let name: String
-    let resolution: Resolution
+    let screen: Resolution
+    let pointsWide: Int
+    let pointsHigh: Int
+
+    var resolution: Resolution { Resolution(width: pointsWide * 2, height: pointsHigh * 2) }
 }
 
 struct DeviceGroup {
@@ -28,10 +34,10 @@ enum Devices {
         DeviceGroup(title: "手机", devices: [
             d("iphone-duo", "iPhone Duo（展开）", 2670, 1878),
         ]),
-        // 刘海机型全屏时只用刘海以下区域，按该区域取分辨率
+        // 刘海机型全屏时只用刘海以下区域；points 取 macOS 默认缩放（“看起来像”）在该区域的尺寸
         DeviceGroup(title: "电脑", devices: [
-            d("macbook-air-13", "MacBook Air 13 英寸", 2560, 1600),
-            d("macbook-air-15", "MacBook Air 15 英寸", 2880, 1800),
+            d("macbook-air-13", "MacBook Air 13 英寸", 2560, 1600, points: 1470, 919),
+            d("macbook-air-15", "MacBook Air 15 英寸", 2880, 1800, points: 1710, 1069),
             d("macbook-pro-14", "MacBook Pro 14 英寸", 3024, 1890),
             d("macbook-pro-16", "MacBook Pro 16 英寸", 3456, 2160),
         ]),
@@ -45,6 +51,10 @@ enum Devices {
     }
 
     private static func d(_ id: String, _ name: String, _ w: Int, _ h: Int) -> DevicePreset {
-        DevicePreset(id: id, name: name, resolution: Resolution(width: w, height: h))
+        DevicePreset(id: id, name: name, screen: Resolution(width: w, height: h), pointsWide: w / 2, pointsHigh: h / 2)
+    }
+
+    private static func d(_ id: String, _ name: String, _ w: Int, _ h: Int, points pw: Int, _ ph: Int) -> DevicePreset {
+        DevicePreset(id: id, name: name, screen: Resolution(width: w, height: h), pointsWide: pw, pointsHigh: ph)
     }
 }

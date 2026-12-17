@@ -41,6 +41,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     var displayName: String { device?.name ?? "自定义" }
 
+    /// 界面逻辑尺寸（“看起来像”），HiDPI 下为像素的一半
+    var pointsLabel: String { "界面 \(resolution.width / 2)×\(resolution.height / 2)" }
+
     var autoUU: Bool {
         get { defaults.bool(forKey: "autoUU") }
         set { defaults.set(newValue, forKey: "autoUU") }
@@ -155,7 +158,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let state = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         state.attributedTitle = isOn
-            ? Self.title("虚拟屏已开启：\(displayName)", resolution.label)
+            ? Self.title("虚拟屏已开启：\(displayName)", pointsLabel)
             : Self.title("虚拟屏未开启", "")
         state.isEnabled = false
         menu.addItem(state)
@@ -175,7 +178,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sub.addItem(Self.header(group.title))
             for d in group.devices {
                 let item = NSMenuItem(title: d.name, action: #selector(pickDevice(_:)), keyEquivalent: "")
-                item.attributedTitle = Self.title(d.name, d.resolution.label)
+                item.attributedTitle = Self.title(d.name, d.screen.label)
                 item.target = self
                 item.representedObject = d.id
                 if d.id == current?.id { item.state = .on }
@@ -316,7 +319,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.image = nil
             button.title = isOn ? "VD●" : "VD"
         }
-        button.toolTip = isOn ? "虚拟屏已开启：\(displayName) \(resolution.label)" : "虚拟屏未开启"
+        button.toolTip = isOn ? "虚拟屏已开启：\(displayName)，\(pointsLabel)" : "虚拟屏未开启"
     }
 
     private func showAlert(_ title: String, _ text: String) {
