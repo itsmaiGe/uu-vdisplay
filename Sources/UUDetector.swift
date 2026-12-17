@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 
 /// 判断 UU 远程是否在会话中：被控进程 UURemoteServer 仅在会话期间持有 UDP 套接字或 TCP 监听套接字。
+/// 返回 nil 表示读取失败、无法判断（调用方应保持原状态）。
 final class UUDetector {
     static let serverName = "UURemoteServer"
     private var cachedPID: pid_t = 0
@@ -23,13 +24,13 @@ final class UUDetector {
         return nil
     }
 
-    func sessionActive() -> Bool {
+    func sessionActive() -> Bool? {
         guard let pid = serverPID() else { return false }
         let size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
-        guard size > 0 else { return false }
+        guard size > 0 else { return nil }
         var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(size) / MemoryLayout<proc_fdinfo>.size + 16)
         let got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(fds.count * MemoryLayout<proc_fdinfo>.size))
-        guard got > 0 else { return false }
+        guard got > 0 else { return nil }
         for fd in fds.prefix(Int(got) / MemoryLayout<proc_fdinfo>.size) where fd.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
             var info = socket_fdinfo()
             let r = proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, Int32(MemoryLayout<socket_fdinfo>.size))

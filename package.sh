@@ -7,8 +7,10 @@ cd "$(dirname "$0")"
 VERSION="$(cat VERSION)"
 NAME="UU 虚拟屏"
 DMG="dist/UU-vdisplay-$VERSION.dmg"
-STAGE="$(mktemp -d)"
-trap 'rm -rf "$STAGE"' EXIT
+WORK="$(mktemp -d)"
+STAGE="$WORK/stage"
+trap 'rm -rf "$WORK"' EXIT
+mkdir "$STAGE"
 
 ditto --norsrc --noextattr "build/$NAME.app" "$STAGE/$NAME.app"
 xattr -cr "$STAGE/$NAME.app"
@@ -16,7 +18,8 @@ codesign --force --sign - "$STAGE/$NAME.app"
 codesign --verify --deep --strict "$STAGE/$NAME.app"
 ln -s /Applications "$STAGE/Applications"
 
+# 先在临时目录生成，成功后再替换 dist 里的旧文件
+hdiutil create -quiet -volname "$NAME $VERSION" -srcfolder "$STAGE" -format UDZO "$WORK/out.dmg"
 mkdir -p dist
-rm -f "$DMG"
-hdiutil create -volname "$NAME $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null 2>&1
+mv -f "$WORK/out.dmg" "$DMG"
 shasum -a 256 "$DMG"

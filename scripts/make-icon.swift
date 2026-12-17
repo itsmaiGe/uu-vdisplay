@@ -39,9 +39,10 @@ NSGradient(starting: NSColor(srgbRed: 0.55, green: 0.78, blue: 1, alpha: 1),
 image.unlockFocus()
 
 let root = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : ".")
-let iconset = FileManager.default.temporaryDirectory.appendingPathComponent("AppIcon.iconset")
-try? FileManager.default.removeItem(at: iconset)
+let work = FileManager.default.temporaryDirectory.appendingPathComponent("make-icon-\(UUID().uuidString)")
+let iconset = work.appendingPathComponent("AppIcon.iconset")
 try! FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
+defer { try? FileManager.default.removeItem(at: work) }
 
 for base in [16, 32, 128, 256, 512] {
     for scale in [1, 2] {
@@ -63,4 +64,9 @@ let p = Process()
 p.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
 p.arguments = ["-c", "icns", iconset.path, "-o", out]
 try! p.run(); p.waitUntilExit()
-print(p.terminationStatus == 0 ? "已生成 \(out)" : "iconutil 失败")
+try? FileManager.default.removeItem(at: work)
+guard p.terminationStatus == 0 else {
+    FileHandle.standardError.write("iconutil 失败\n".data(using: .utf8)!)
+    exit(p.terminationStatus)
+}
+print("已生成 \(out)")

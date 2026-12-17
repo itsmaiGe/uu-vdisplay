@@ -26,9 +26,9 @@ enum Devices {
             d("ipad-mini-a17", "iPad mini（A17 Pro）", 2266, 1488),
             d("ipad-11", "iPad / iPad Air 11 英寸", 2360, 1640),
             d("ipad-air-13", "iPad Air 13 英寸", 2732, 2048),
-            d("ipad-pro-11", "iPad Pro 11 英寸", 2420, 1668),
-            d("ipad-pro-13", "iPad Pro 13 英寸", 2752, 2064),
-            d("galaxy-tab-s-11", "Galaxy Tab S9 / S10", 2560, 1600),
+            d("ipad-pro-11", "iPad Pro 11 英寸（M4 及以后）", 2420, 1668),
+            d("ipad-pro-13", "iPad Pro 13 英寸（M4 及以后）", 2752, 2064),
+            d("galaxy-tab-s-11", "Galaxy Tab S9", 2560, 1600),
             d("xiaomi-pad-7", "小米平板 7", 3200, 2136),
         ]),
         DeviceGroup(title: "手机", devices: [

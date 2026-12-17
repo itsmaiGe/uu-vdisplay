@@ -1,14 +1,15 @@
 import Foundation
 
 // 虚拟屏放在独立子进程中创建：同一进程内第二次创建时读不到新屏上线，镜像无法完成。
-// 子进程退出即移除虚拟屏；父进程（菜单栏程序）意外退出时子进程自行退出。
+// 子进程退出即移除虚拟屏；父进程（菜单栏程序）意外退出时子进程自行恢复并退出。
+// 父进程 PID 由参数传入：若子进程启动前父进程已退出，getppid() 会是接管进程，不能用作比较基准。
 
 private var signalSources: [DispatchSourceSignal] = []
 private var settleTimer: DispatchSourceTimer?
 
-func runHold(_ resolution: Resolution) -> Never {
+func runHold(_ resolution: Resolution, parent: pid_t) -> Never {
+    guard getppid() == parent else { exit(0) }
     let screen = VirtualScreen(resolution: resolution)
-    let parent = getppid()
     for sig in [SIGTERM, SIGINT, SIGHUP] {
         signal(sig, SIG_IGN)
         let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)

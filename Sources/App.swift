@@ -19,6 +19,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var sawSession = false
     /// 自动模式下，会话中被手动关闭后，直到本次会话结束都不再自动开启
     private var suppressed = false
+    /// 虚拟屏异常退出后，本次会话内不再自动重试，避免反复失败
+    private var failedThisSession = false
     private var hotKeyRef: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
     private let store = DeviceStore()
@@ -48,6 +50,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: 生命周期
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // 上次持屏进程异常退出时可能留下被停用的显示器
+        DisplayGuard.restorePending()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let menu = NSMenu()
         menu.delegate = self
@@ -74,7 +78,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let p = Process()
         p.executableURL = exe
-        p.arguments = ["--hold", r.argument]
+        p.arguments = ["--hold", r.argument, "--parent", "\(getpid())"]
         p.terminationHandler = { [weak self] proc in
             DispatchQueue.main.async { self?.holderExited(proc) }
         }
@@ -95,8 +99,16 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         runningResolution = nil
         if h.isRunning {
             h.terminate()
-            h.waitUntilExit()
+            // 最多等约 4 秒，仍未退出则强制结束
+            let deadline = Date().addingTimeInterval(4)
+            while h.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+            if h.isRunning {
+                Log.write("虚拟屏进程未按时退出，强制结束")
+                kill(h.processIdentifier, SIGKILL)
+                h.waitUntilExit()
+            }
         }
+        DisplayGuard.restorePending()
         updateIcon()
     }
 
@@ -104,21 +116,26 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard holder === proc else { return }
         holder = nil
         runningResolution = nil
+        DisplayGuard.restorePending()
         updateIcon()
-        if proc.terminationStatus != 0, Date().timeIntervalSince(holderStarted) < 5 {
+        guard proc.terminationStatus != 0 else { return }
+        Log.write("虚拟屏进程异常退出 status=\(proc.terminationStatus)")
+        failedThisSession = true
+        if Date().timeIntervalSince(holderStarted) < 5 {
             showAlert("虚拟屏创建失败", "详见日志 ~/Library/Logs/uu-vdisplay.log")
         }
     }
 
     @objc func toggleFromUser() {
         if isOn {
-            if autoUU, detector.sessionActive() { suppressed = true }
+            if autoUU, sawSession || detector.sessionActive() == true { suppressed = true }
             stop()
         } else {
             guard resolution != nil else { openManager(); return }
             suppressed = false
+            failedThisSession = false
             start()
-            if autoUU, detector.sessionActive() { sawSession = true }
+            if autoUU, detector.sessionActive() == true { sawSession = true }
         }
     }
 
@@ -131,6 +148,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         activeTicks = 0
         sawSession = false
         suppressed = false
+        failedThisSession = false
         guard autoUU else { return }
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.autoTick() }
         RunLoop.main.add(t, forMode: .common)
@@ -138,22 +156,26 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func autoTick() {
-        if detector.sessionActive() {
+        // 检测失败时保持原状态
+        guard let active = detector.sessionActive() else { return }
+        if active {
             idleTicks = 0
             activeTicks += 1
             if activeTicks == 1 { Log.write("检测到 UU 远程连接") }
-            if !isOn, !suppressed, resolution != nil, activeTicks >= connectDelay {
+            if !isOn, !suppressed, !failedThisSession, resolution != nil, activeTicks >= connectDelay {
                 start()
             }
             sawSession = true
         } else {
             activeTicks = 0
-            guard sawSession else { return }
             idleTicks += 1
-            if idleTicks >= 3 {
+            // 连续约 3 秒无会话视为会话结束
+            guard idleTicks == 3 else { return }
+            suppressed = false
+            failedThisSession = false
+            if sawSession {
                 Log.write("UU 远程已断开")
                 sawSession = false
-                suppressed = false
                 stop()
             }
         }
