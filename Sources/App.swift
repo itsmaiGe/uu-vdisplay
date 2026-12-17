@@ -13,6 +13,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let detector = UUDetector()
     private var autoTimer: Timer?
     private var idleTicks = 0
+    /// 会话连续存在的秒数；连上约 2 秒后再建屏，确保 UU 已开始抓屏，随后由 VirtualScreen.kick 让它改抓虚拟屏
+    private var activeTicks = 0
+    private let connectDelay = 2
     private var sawSession = false
     /// 自动模式下，会话中被手动关闭后，直到本次会话结束都不再自动开启
     private var suppressed = false
@@ -125,6 +128,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         autoTimer?.invalidate()
         autoTimer = nil
         idleTicks = 0
+        activeTicks = 0
         sawSession = false
         suppressed = false
         guard autoUU else { return }
@@ -136,12 +140,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func autoTick() {
         if detector.sessionActive() {
             idleTicks = 0
-            if !isOn, !suppressed, resolution != nil {
-                Log.write("检测到 UU 远程连接")
+            activeTicks += 1
+            if activeTicks == 1 { Log.write("检测到 UU 远程连接") }
+            if !isOn, !suppressed, resolution != nil, activeTicks >= connectDelay {
                 start()
             }
             sawSession = true
-        } else if sawSession {
+        } else {
+            activeTicks = 0
+            guard sawSession else { return }
             idleTicks += 1
             if idleTicks >= 3 {
                 Log.write("UU 远程已断开")

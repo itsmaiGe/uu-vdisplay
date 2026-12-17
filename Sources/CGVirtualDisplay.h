@@ -32,4 +32,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) CGDirectDisplayID displayID;
 @end
 
+/// 私有：在显示配置中启用或停用某块显示器（SkyLight）
+CGError CGSConfigureDisplayEnabled(CGDisplayConfigRef config, CGDirectDisplayID display, bool enabled);
+
 NS_ASSUME_NONNULL_END

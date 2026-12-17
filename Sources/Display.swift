@@ -62,6 +62,10 @@ func describeDisplays() -> String {
 final class VirtualScreen {
     let resolution: Resolution
     private var display: CGVirtualDisplay?
+    /// 已做过“踢一下”：镜像建好后短暂停用其他显示器，让正在抓旧屏的远控软件改抓虚拟屏
+    private var kicked = false
+    /// 被临时停用的显示器，恢复前不做镜像配置
+    private var disabled: [CGDirectDisplayID] = []
 
     init(resolution: Resolution) {
         self.resolution = resolution
@@ -106,8 +110,12 @@ final class VirtualScreen {
             .first { $0.pixelWidth == r.width && $0.width == r.width / 2 }
         let cur = CGDisplayCopyDisplayMode(id)
         let modeOK = hi == nil || (cur?.pixelWidth == r.width && cur?.width == r.width / 2)
+        guard disabled.isEmpty else { return }
         let targets = onlineDisplays().filter { $0 != id && CGDisplayMirrorsDisplay($0) != id }
-        guard !modeOK || !targets.isEmpty else { return }
+        guard !modeOK || !targets.isEmpty else {
+            if !kicked { kick(except: id) }
+            return
+        }
         var cfg: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&cfg) == .success else { return }
         if !modeOK, let hi { CGConfigureDisplayWithDisplayMode(cfg, id, hi, nil) }
@@ -116,7 +124,37 @@ final class VirtualScreen {
         Log.write("配置虚拟屏 mode=\(!modeOK) mirror=\(targets) result=\(result.rawValue)")
     }
 
+    /// 远控软件（如 UU）在会话开始时选定主屏抓取，镜像不会让它换屏；只有被抓的屏消失才会重选。
+    /// 故停用其他显示器约 1 秒，再恢复为镜像。
+    private func kick(except id: CGDirectDisplayID) {
+        kicked = true
+        let others = onlineDisplays().filter { $0 != id }
+        guard !others.isEmpty else { return }
+        var cfg: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&cfg) == .success else { return }
+        for p in others { _ = CGSConfigureDisplayEnabled(cfg!, p, false) }
+        let r = CGCompleteDisplayConfiguration(cfg, .forSession)
+        guard r == .success else {
+            Log.write("暂停其他显示器失败 result=\(r.rawValue)")
+            return
+        }
+        disabled = others
+        Log.write("暂停其他显示器 \(others)，1 秒后恢复")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.restoreDisabled() }
+    }
+
+    private func restoreDisabled() {
+        guard !disabled.isEmpty else { return }
+        var cfg: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&cfg) == .success else { return }
+        for p in disabled { _ = CGSConfigureDisplayEnabled(cfg!, p, true) }
+        let r = CGCompleteDisplayConfiguration(cfg, .forSession)
+        Log.write("恢复其他显示器 \(disabled) result=\(r.rawValue)")
+        if r == .success { disabled = [] }
+    }
+
     func down() {
+        restoreDisabled()
         guard let id = display?.displayID else { return }
         var cfg: CGDisplayConfigRef?
         if CGBeginDisplayConfiguration(&cfg) == .success {
